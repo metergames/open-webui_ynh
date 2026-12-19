@@ -1,0 +1,71 @@
+name: Community package checks
+
+on:
+  schedule:
+    - cron: '37 6 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: community-checks-${{ github.event.pull_request.number || 'release' }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    if: >-
+      github.repository == 'metergames/open-webui_ynh' &&
+      (github.event_name == 'pull_request' ||
+       (github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      candidate: ${{ steps.review.outputs.candidate }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Validate Bash and package metadata
+        run: |
+          for script in scripts/* .github/integration/hooks.sh; do bash -n "$script"; done
+          python3 -m compileall -q .github/integration .github/updates
+          python3 .github/updates/manifest.py
+      - name: Run offline regression tests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/check"
+          "$RUNNER_TEMP/check/bin/python" -m pip install --only-binary=:all: --require-hashes -r .github/updates/requirements.txt
+          "$RUNNER_TEMP/check/bin/python" -m unittest discover -s .github/updates -v
+      - name: Verify proposed archive
+        if: github.event_name == 'pull_request'
+        run: '"$RUNNER_TEMP/check/bin/python" .github/updates/check.py --verify'
+      - name: Compare latest stable release
+        id: review
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: '"$RUNNER_TEMP/check/bin/python" .github/updates/check.py'
+
+  candidate:
+    needs: check
+    if: >-
+      github.repository == 'metergames/open-webui_ynh' &&
+      github.ref == 'refs/heads/main' && github.event.repository.default_branch == 'main' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+      needs.check.outputs.candidate != ''
+    permissions:
+      contents: write
+      pull-requests: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+      - name: Maintain one fork draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE: ${{ needs.check.outputs.candidate }}
+        run: python3 .github/updates/publish.py

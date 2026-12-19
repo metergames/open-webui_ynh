@@ -1,0 +1,62 @@
+"""Run only in the throwaway package_check guest, with its synthetic LDAP user."""
+import http.client
+import json
+import subprocess
+import sys
+import time
+import uuid
+from pathlib import Path
+
+
+def request(port, path, data=None, token=None):
+    # Loopback only. Do not follow redirects or print response bodies or credentials.
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    try:
+        conn.request("POST" if data else "GET", path, json.dumps(data) if data else None, headers)
+        result = conn.getresponse()
+        if result.status != 200:
+            raise RuntimeError(f"{path} returned HTTP {result.status}")
+        return json.load(result)
+    finally:
+        conn.close()
+
+
+def probe(mode, user, password, chat_id):
+    subprocess.run(["systemctl", "is-active", "--quiet", "open-webui.service"], check=True)
+    settings = dict(line.split("=", 1) for line in Path("/var/www/open-webui/.env").read_text().splitlines()
+                    if line.startswith("PORT="))
+    port = int(settings["PORT"])
+    deadline = time.monotonic() + 600
+    while True:
+        try:
+            if request(port, "/ready")["status"] is True:
+                break
+        except (OSError, RuntimeError):
+            pass
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Open WebUI did not become ready")
+        time.sleep(3)
+    session = request(port, "/api/v1/auths/ldap", {"user": user, "password": password})
+    token = session["token"]
+    if not token:
+        raise RuntimeError("Expected bearer session for the disposable LDAP user")
+    message = "YunoHost migration fixture"
+    if mode == "seed":
+        key = str(uuid.uuid4())
+        entry = {"id": key, "parentId": None, "childrenIds": [], "role": "user",
+                 "content": message, "timestamp": int(time.time())}
+        chat = {"title": "Preservation test", "history": {"currentId": key, "messages": {key: entry}}}
+        chat_id = request(port, "/api/v1/chats/new", {"chat": chat}, token)["id"]
+    uuid.UUID(chat_id)
+    result = request(port, f"/api/v1/chats/{chat_id}", token=token)
+    messages = result["chat"]["history"]["messages"]
+    if not any(item["content"] == message for item in messages.values()):
+        raise RuntimeError("Existing chat message was lost")
+    print(chat_id)
+
+
+if __name__ == "__main__":
+    probe(sys.argv[1], sys.argv[2], sys.stdin.readline().rstrip("\n"), sys.argv[3])
