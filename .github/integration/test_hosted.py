@@ -23,7 +23,8 @@ class HostedTests(unittest.TestCase):
         self.summary = self.checker / "results_0.json"
         self.summary.write_text(json.dumps({"commit": "candidate", "tests": self.plan}))
         for i in range(101, 107):
-            (self.checker / f"result-{i}.json").write_text('{"main_result": "success"}')
+            data = dict.fromkeys(["main_result", *hosted.PROBES.get(i, [])], "success")
+            (self.checker / f"result-{i}.json").write_text(json.dumps(data))
         self.output = io.StringIO()
         capture = contextlib.redirect_stdout(self.output)
         capture.__enter__()
@@ -50,6 +51,13 @@ class HostedTests(unittest.TestCase):
             '{"main_result": "success", "file_manually_modified": "failure"}')
         with self.assertRaises(SystemExit):
             hosted.results(self.lab)
+
+    def test_missing_second_restore(self):
+        (self.checker / "result-103.json").write_text(
+            '{"main_result":"success","removal":"success","chat_verified_0":"success"}')
+        with self.assertRaises(SystemExit):
+            hosted.results(self.lab)
+        self.assertIn("Missing chat_verified_1", self.output.getvalue())
 
     def test_install_blocks_following_tests_and_keeps_logs_private(self):
         (self.checker / "result-102.json").write_text('{"main_result": "failure"}')

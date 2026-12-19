@@ -11,18 +11,42 @@ _RUN_YUNOHOST_CMD() {
     case "$1" in
         "app upgrade "*|"backup create "*)
             log_info "Seeding a chat as the package_check LDAP user"
-            _open_webui_probe seed "" > "$fixture" || return 1
+            # Record a failed fixture separately so the actual package command
+            # and proxy checks can still run. Never count this as a full pass.
+            if ! _open_webui_probe seed "" > "$fixture"; then
+                : > "$fixture"
+                SET_RESULT failure chat_seed
+            fi
             ;;
     esac
-    _ORIGINAL_YUNOHOST_CMD "$@" || return $?
+    if ! _ORIGINAL_YUNOHOST_CMD "$@"; then
+        case "$1" in
+            "app change-url "*) SET_RESULT failure change_url_command ;;
+            "app upgrade "*) SET_RESULT failure upgrade_command ;;
+            "backup create "*) SET_RESULT failure backup_command ;;
+            "backup restore "*) SET_RESULT failure restore_command ;;
+        esac
+        return 1
+    fi
     case "$1" in
         "app upgrade "*|"backup restore "*)
-            log_info "Checking readiness, LDAP login and existing chat"
-            _open_webui_probe verify "$(cat "$fixture")" || return 1
+            if [[ -s "$fixture" ]]; then
+                log_info "Checking readiness, LDAP login and existing chat"
+                if _open_webui_probe verify "$(cat "$fixture")" > /dev/null; then
+                    # The pinned checker uses j=0 and j=1 for its two restores.
+                    local restore_index=0
+                    if [[ $1 == "backup restore "* ]]; then restore_index=${j:?}; fi
+                    SET_RESULT success "chat_verified_$restore_index"
+                else
+                    SET_RESULT failure chat_verify
+                fi
+            fi
             ;;
         "app remove "*)
-            "$lxc" exec "$LXC_NAME" -- test ! -e /etc/systemd/system/open-webui.service || return 1
-            "$lxc" exec "$LXC_NAME" -- test ! -e /var/www/open-webui || return 1
+            "$lxc" exec "$LXC_NAME" -- test ! -e /etc/systemd/system/open-webui.service &&
+                "$lxc" exec "$LXC_NAME" -- test ! -e /var/www/open-webui ||
+                { SET_RESULT failure removal; return 1; }
+            SET_RESULT success removal
             ;;
     esac
     return 0

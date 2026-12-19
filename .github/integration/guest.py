@@ -18,6 +18,14 @@ def request(port, path, data=None, token=None):
         conn.request("POST" if data else "GET", path, json.dumps(data) if data else None, headers)
         result = conn.getresponse()
         if result.status != 200:
+            if path == "/api/v1/auths/ldap":
+                # Only static diagnostic categories may leave the guest.
+                body = result.read(4096)
+                for message in (b"User not found in the LDAP server", b"Application account bind failed",
+                                b"LDAP authentication is not enabled", b"Authentication failed.",
+                                b"User does not have a valid email", b"Failed to configure TLS"):
+                    if message in body:
+                        print(message.decode(), file=sys.stderr)
             raise RuntimeError(f"{path} returned HTTP {result.status}")
         return json.load(result)
     finally:
@@ -39,7 +47,23 @@ def probe(mode, user, password, chat_id):
         if time.monotonic() >= deadline:
             raise TimeoutError("Open WebUI did not become ready")
         time.sleep(3)
-    session = request(port, "/api/v1/auths/ldap", {"user": user, "password": password})
+    if not password:
+        raise RuntimeError("Missing LDAP fixture password")
+    try:
+        session = request(port, "/api/v1/auths/ldap", {"user": user, "password": password})
+    except RuntimeError:
+        # Check the package filter with the same anonymous access as Open WebUI.
+        query = (f"(&(uid={user})(objectclass=posixAccount)"
+                 "(permission=cn=open-webui.main,ou=permission,dc=yunohost,dc=org))")
+        result = subprocess.run(["ldapsearch", "-LLL", "-x", "-H", "ldap://127.0.0.1",
+                                 "-b", "dc=yunohost,dc=org", query, "uid"], capture_output=True)
+        if result.returncode:
+            print("LDAP query failed", file=sys.stderr)
+        elif b"uid: " in result.stdout:
+            print("LDAP filter matched", file=sys.stderr)
+        else:
+            print("LDAP filter empty", file=sys.stderr)
+        raise
     token = session["token"]
     if not token:
         raise RuntimeError("Expected bearer session for the disposable LDAP user")

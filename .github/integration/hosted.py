@@ -14,6 +14,8 @@ from manifest import update, validate
 LINTER = "8d711afdad74f9af0b6a8ae55192475dcf596557"
 CHECKER = "https://github.com/YunoHost/package_check.git"
 TESTS = ["PACKAGE_LINTER", "INSTALL", "BACKUP_RESTORE", "UPGRADE", "UPGRADE", "CHANGE_URL"]
+PROBES = {102: ["removal"], 103: ["removal", "chat_verified_0", "chat_verified_1"],
+          104: ["chat_verified_0"], 105: ["chat_verified_0"]}
 
 
 def git(*args):
@@ -121,13 +123,21 @@ def results(lab):
             print("Checker did not produce a complete summary.")
     if not passed:
         print("The checker summary was incomplete, mismatched or reported a failure.\n")
-    print("| Test | Status | Seconds |\n| --- | --- | --- |")
+    print("| Test | Checker | Extra checks | Seconds |\n| --- | --- | --- | --- |")
     installed = False
     for i, name in enumerate(TESTS, 101):
         file = checker / f"result-{i}.json"
         data = json.loads(file.read_text()) if file.exists() else {}
-        ok = data.get("main_result") == "success" and "failure" not in data.values()
-        passed &= ok
+        ok = data.get("main_result") == "success"
+        missing = [key for key in PROBES.get(i, []) if data.get(key) != "success"]
+        failed = [key for key in ("chat_seed", "chat_verify", "change_url_command", "upgrade_command",
+                                  "backup_command", "restore_command", "removal", "too_many_warnings",
+                                  "install_dir_permissions", "file_manually_modified", "witness",
+                                  "alias_traversal") if data.get(key) == "failure"]
+        passed &= ok and not missing and "failure" not in data.values()
+        extras = "OK" if i in PROBES else "—"
+        if failed or missing:
+            extras = "Failed " + ", ".join(failed) if failed else "Missing " + ", ".join(missing)
         state = "PASS" if ok else "FAIL" if data else "NOT RUN"
         if i == 102:
             installed = data.get("main_result") == "success"
@@ -136,7 +146,7 @@ def results(lab):
             passed = False
         if i == 105:
             name += " FROM STABLE"
-        print(f"| {name} | {state} | {int(data.get('test_duration', 0))} |")
+        print(f"| {name} | {state} | {extras} | {int(data.get('test_duration', 0))} |")
     if not passed:
         paths = [lab / "private.log", checker / "full_log_0.log"]
         log = "\n".join(p.read_text(errors="replace") for p in paths if p.exists()).lower()
@@ -148,11 +158,20 @@ def results(lab):
                        "ModuleNotFoundError", "Traceback", "not ready", "HTTP 4", "timed out",
                        "No matching distribution", "Read-only file system", "Killed", "All installs failed",
                        "Failed to install", "Installation failed", "Failed to download", "ReadTimeoutError",
-                       "systemctl", "LDAP login", "nginx", "HTTP 502", "HTTP 503", "HTTP 403", "HTTP 401",
+                       "HTTP 502", "HTTP 503", "HTTP 403", "HTTP 401", "HTTP 400", "HTTP 422",
+                       "User not found in the LDAP server", "Application account bind failed",
+                       "LDAP authentication is not enabled", "Authentication failed.",
+                       "User does not have a valid email", "Failed to configure TLS", "Missing LDAP fixture password",
+                       "LDAP query failed", "LDAP filter matched", "LDAP filter empty", "unbound variable",
+                       "__MAIL__", "Failed to change", "not replaced", "was not provided", "not defined",
+                       "timeout reached", "Failed to read", "Failed to start the service",
+                       "returned HTTP", "NameError", "KeyError", "ValueError", "Bad Gateway", "failed to match",
                        "does not match", "not become ready", "Existing chat message was lost",
                        "ResolutionImpossible", "requires a different Python", "Failed building wheel"):
             if reason.lower() in log:
                 print(f"- {reason}")
+        for route, code in sorted(set(re.findall(r"(/api/v1/auths/ldap|/api/v1/chats/new|/ready) returned http (\d{3})", log))):
+            print(f"- {route} HTTP {code}")
         raise SystemExit("Incomplete or failed package checks")
 
 
