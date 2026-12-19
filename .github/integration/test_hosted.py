@@ -57,7 +57,7 @@ class HostedTests(unittest.TestCase):
             '{"main_result":"success","removal":"success","chat_verified_0":"success"}')
         with self.assertRaises(SystemExit):
             hosted.results(self.lab)
-        self.assertIn("Missing chat_verified_1", self.output.getvalue())
+        self.assertIn("Unverified chat_verified_1", self.output.getvalue())
 
     def test_install_blocks_following_tests_and_keeps_logs_private(self):
         (self.checker / "result-102.json").write_text('{"main_result": "failure"}')
@@ -73,6 +73,20 @@ class HostedTests(unittest.TestCase):
         with patch.dict("os.environ", CANDIDATE="reviewed"), patch.object(hosted, "git", return_value="new"):
             with self.assertRaisesRegex(ValueError, "Candidate moved"):
                 hosted.plan(self.lab)
+
+    def test_unreviewed_package_changes(self):
+        with patch.dict("os.environ", CANDIDATE="head"), patch.object(
+                hosted, "git", side_effect=["base", "head", "old", "new", "manifest.toml\nscripts/install"]
+        ), patch.object(hosted, "validate", return_value=("1.2.3", "a" * 64)), patch.object(
+                hosted, "update", return_value="new"):
+            with self.assertRaisesRegex(ValueError, "beyond the manifest"):
+                hosted.plan(self.lab)
+
+    def test_upgrade_without_ldap_fixture(self):
+        (self.checker / "result-105.json").write_text('{"main_result":"success","chat_seed":"failure"}')
+        with self.assertRaises(SystemExit):
+            hosted.results(self.lab)
+        self.assertIn("Failed chat_seed. Unverified chat_verified_0", self.output.getvalue())
 
 
 if __name__ == "__main__":

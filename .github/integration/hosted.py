@@ -69,11 +69,6 @@ def plan(lab):
         raise ValueError("Unexpected candidate manifest")
     if git("diff", "--name-only", baseline, candidate, "--", ".", ":(exclude).github") != "manifest.toml":
         raise ValueError("Package changes beyond the manifest require review")
-    # One-off trial of the two reviewed fixes on top of this precise candidate.
-    trial = "5a3d378a9c04a919b2bc22b7e662b14bd438444f"
-    if git("rev-parse", trial + "~~") != candidate:
-        raise ValueError("Unexpected trial base")
-    candidate = trial
     git("branch", "--no-track", "tested-stable", baseline)
     git("branch", "--no-track", "tested-candidate", candidate)
     prepare(lab, candidate, baseline, CHECKER)
@@ -145,11 +140,16 @@ def results(lab):
         passed &= ok and not missing and "failure" not in data.values()
         extras = "OK" if i in PROBES else "—"
         if failed or missing:
-            extras = "Failed " + ", ".join(failed) if failed else "Missing " + ", ".join(missing)
+            notes = []
+            if failed:
+                notes.append("Failed " + ", ".join(failed))
+            if missing:
+                notes.append("Unverified " + ", ".join(missing))
+            extras = ". ".join(notes)
         state = "PASS" if ok else "FAIL" if data else "NOT RUN"
         if i == 102:
             installed = data.get("main_result") == "success"
-        elif i > 102 and not installed:
+        elif i > 102 and data and not installed:
             state = "BLOCKED by install"
             passed = False
         if i == 105:
