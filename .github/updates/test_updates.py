@@ -11,6 +11,7 @@ import check
 import manifest
 import publish
 import report
+import resolution
 from source import Snapshot, inspect
 
 DIGEST = "d" * 64
@@ -104,8 +105,30 @@ class CandidateTests(unittest.TestCase):
     def test_template(self):
         body = publish.body(CURRENT, NEXT, "report")
         template = Path(".github/PULL_REQUEST_TEMPLATE.md").read_text()
-        self.assertEqual(body.split("## PR Status")[1], template.split("## PR Status")[1])
+        for prefix in ("## ", "- [ ]"):
+            self.assertEqual([s for s in body.splitlines() if s.startswith(prefix)],
+                             [s for s in template.splitlines() if s.startswith(prefix)])
+        self.assertNotIn("<!--", body)
+        self.assertNotIn("!testme", body)
+        self.assertIn("## Automatic tests\n\nreport", body)
         self.assertIn(f"/releases/tag/v{NEXT}", body)
+        marked = body.replace("- [ ] Code", "- [x] Code")
+        self.assertEqual(publish.body(CURRENT, NEXT, "report", marked), marked)
+
+    @patch("resolution.subprocess.run")
+    def test_resolution_includes_failures(self, run):
+        def resolve(cmd, **kwargs):
+            self.assertIn("--no-build", cmd)
+            self.assertNotIn("GH_TOKEN", kwargs["env"])
+            if "3.11" in cmd:
+                Path(cmd[-1]).write_text(f"open-webui=={NEXT}\nnvidia-test==1\nother==1\n")
+                return type("Result", (), {"returncode": 0})
+            return type("Result", (), {"returncode": 1, "stderr": "unavailable"})
+        run.side_effect = resolve
+        result, details = resolution.resolve(NEXT, "uv")
+        self.assertIn("PASS 3.11 (1 GPU packages)", result)
+        self.assertIn("FAIL 3.12", result)
+        self.assertIn("unavailable", details)
 
     @patch("publish.api")
     def test_closed_or_manual_candidate(self, api):
@@ -161,5 +184,41 @@ class CandidateTests(unittest.TestCase):
                 self.assertEqual(api.call_args.args, ("pulls/1", "PATCH"))
                 self.assertEqual(git("rev-parse", latest + "^"), tip)
                 self.assertIn(LATER, git("show", latest + ":manifest.toml"))
+
+                # A workflow edit alone must not move the candidate.
+                git("restore", "--source=HEAD", "--staged", "--worktree", "manifest.toml")
+                pr.update(api.call_args.kwargs)
+                pr["head"]["sha"] = refs[0]["object"]["sha"] = latest
+                def commit_base(path, value):
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(value)
+                    git("add", str(path))
+                    git("-c", "user.name=Local", "-c", "user.email=test@example.org",
+                        "-c", "commit.gpgsign=false", "commit", "-qm", "maintain package")
+                    base["object"]["sha"] = git("rev-parse", "HEAD")
+
+                commit_base(Path(".github/README.md"), "Workflow notes")
+                api.side_effect = [base, [pr], refs]
+                publish.publish(LATER, DIGEST, "Review")
+                self.assertEqual(git("rev-parse", "origin/" + publish.BRANCH), latest)
+
+                # Pick up the package fix once, retaining both parents and the PR.
+                commit_base(Path("scripts/restore"), "restore logs first")
+                pr["body"] = pr["body"].replace("- [ ]", "- [x]")
+                api.side_effect = [base, [pr], refs, {}]
+                publish.publish(LATER, DIGEST, "Review")
+                refreshed = git("rev-parse", "origin/" + publish.BRANCH)
+                self.assertEqual(git("rev-parse", refreshed + "^1"), latest)
+                self.assertEqual(git("rev-parse", refreshed + "^2"), base["object"]["sha"])
+                self.assertEqual(git("diff", "--name-only", "HEAD", refreshed), "manifest.toml")
+                self.assertEqual(api.call_args.args, ("pulls/1", "PATCH"))
+                self.assertNotIn("- [x]", api.call_args.kwargs["body"])
+
+                git("restore", "--source=HEAD", "--staged", "--worktree", "manifest.toml")
+                pr.update(api.call_args.kwargs)
+                pr["head"]["sha"] = refs[0]["object"]["sha"] = refreshed
+                api.side_effect = [base, [pr], refs]
+                publish.publish(LATER, DIGEST, "Review")
+                self.assertEqual(git("rev-parse", "origin/" + publish.BRANCH), refreshed)
             finally:
                 os.chdir(previous)

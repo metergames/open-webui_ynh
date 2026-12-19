@@ -35,7 +35,7 @@ jobs:
           persist-credentials: false
       - name: Validate Bash and package metadata
         run: |
-          for script in scripts/* .github/integration/hooks.sh; do bash -n "$script"; done
+          for script in scripts/* .github/integration/*.sh; do bash -n "$script"; done
           python3 -m compileall -q .github/integration .github/updates
           python3 .github/updates/manifest.py
       - name: Run offline regression tests
@@ -46,12 +46,15 @@ jobs:
       - name: Verify proposed archive
         if: github.event_name == 'pull_request'
         run: '"$RUNNER_TEMP/check/bin/python" .github/updates/check.py --verify'
+      - name: Install pinned metadata resolver
+        if: github.event_name != 'pull_request'
+        run: '"$RUNNER_TEMP/check/bin/python" -m pip install --only-binary=:all: --require-hashes -r .github/updates/resolver.txt'
       - name: Compare latest stable release
         id: review
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: '"$RUNNER_TEMP/check/bin/python" .github/updates/check.py'
+        run: '"$RUNNER_TEMP/check/bin/python" .github/updates/check.py --resolver "$RUNNER_TEMP/check/bin/uv"'
 
   candidate:
     needs: check

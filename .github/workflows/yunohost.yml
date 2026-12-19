@@ -1,0 +1,45 @@
+name: YunoHost lifecycle
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Reviewed 40-character commit SHA of updates/open-webui
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: isolated-ynh
+  cancel-in-progress: false
+
+jobs:
+  lifecycle:
+    if: >-
+      github.repository == 'metergames/open-webui_ynh' && github.event.sender.id == 118026542 &&
+      github.event.repository.visibility == 'public' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 105
+    env:
+      CANDIDATE: ${{ inputs.candidate }}
+    steps:
+      - name: Verify the public fork and reviewed manifest
+        run: |
+          echo "LAB=$RUNNER_TEMP/ynh-lab" >> "$GITHUB_ENV"
+          export LAB="$RUNNER_TEMP/ynh-lab"
+          git clone -q --no-checkout https://github.com/metergames/open-webui_ynh.git .
+          git checkout -q --detach "$GITHUB_SHA"
+          test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+          python3 .github/integration/test_hosted.py
+          python3 .github/integration/hosted.py prepare
+      - name: Prepare local Incus and the verified YunoHost image
+        run: bash .github/integration/setup-incus.sh
+      - name: Run package_check on a disposable Bookworm guest
+        run: |
+          sg incus-admin -c 'python3 .github/integration/hosted.py run'
+      - name: Verify lifecycle results
+        if: always() && hashFiles('.github/integration/hosted.py') != ''
+        shell: bash
+        run: python3 .github/integration/hosted.py results | tee -a "$GITHUB_STEP_SUMMARY"
