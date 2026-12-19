@@ -48,6 +48,9 @@ sudo iptables -N YNH_HOST
 sudo iptables -A YNH_HOST -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
 sudo iptables -A YNH_HOST -p udp --dport 67 -j ACCEPT
 for proto in tcp udp; do
+    # YunoHost's own resolver may use public nameservers. Keep all of its
+    # external DNS on the bridge, including when snapshots are restored.
+    sudo iptables -t nat -I PREROUTING -i incusbr0 -p "$proto" --dport 53 -j DNAT --to-destination 10.77.77.1
     sudo iptables -A YNH_HOST -d 10.77.77.1 -p "$proto" --dport 53 -j ACCEPT
 done
 sudo iptables -A YNH_HOST -j REJECT
@@ -72,5 +75,13 @@ echo "$image  $LAB/guest.tar.gz" | sha256sum --check
 sudo incus image import "$LAB/guest.tar.gz" --alias yunohost-bookworm-stable-appci
 sudo incus launch yunohost-bookworm-stable-appci probe -c security.privileged=false -c security.nesting=false
 sudo incus exec probe -- test -e /etc/yunohost
-sudo incus exec probe -- curl -fsS --retry 5 --retry-all-errors --max-time 15 https://pypi.org/simple/ -I -o /dev/null
+if ! sudo incus exec probe -- curl -fsS --retry 5 --retry-all-errors --max-time 15 https://pypi.org/simple/ -I -o /dev/null; then
+    sudo incus exec probe -- ip -brief address
+    sudo incus exec probe -- ip route
+    sudo incus exec probe -- grep '^nameserver' /etc/resolv.conf || true
+    sudo incus exec probe -- systemctl is-active networking dnsmasq systemd-networkd || true
+    sudo iptables -nvL YNH_HOST
+    sudo iptables -nvL YNH_EGRESS
+    exit 1
+fi
 sudo incus delete --force probe

@@ -32,6 +32,7 @@ jobs:
           export LAB="$RUNNER_TEMP/ynh-lab"
           git clone -q --no-checkout https://github.com/metergames/open-webui_ynh.git .
           git checkout -q --detach "$GITHUB_SHA"
+          python3 .github/integration/test_hosted.py
           python3 .github/integration/hosted.py prepare
       - name: Prepare local Incus and the verified YunoHost image
         run: bash .github/integration/setup-incus.sh

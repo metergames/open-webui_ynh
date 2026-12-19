@@ -119,27 +119,39 @@ def results(lab):
                 passed = all(t["main_result"] == "success" for t in tests)
         except (ValueError, KeyError):
             print("Checker did not produce a complete summary.")
+    if not passed:
+        print("The checker summary was incomplete, mismatched or reported a failure.\n")
     print("| Test | Status | Seconds |\n| --- | --- | --- |")
+    installed = False
     for i, name in enumerate(TESTS, 101):
         file = checker / f"result-{i}.json"
         data = json.loads(file.read_text()) if file.exists() else {}
         ok = data.get("main_result") == "success" and "failure" not in data.values()
         passed &= ok
         state = "PASS" if ok else "FAIL" if data else "NOT RUN"
+        if i == 102:
+            installed = data.get("main_result") == "success"
+        elif i > 102 and not installed:
+            state = "BLOCKED by install"
+            passed = False
         if i == 105:
             name += " FROM STABLE"
         print(f"| {name} | {state} | {int(data.get('test_duration', 0))} |")
     if not passed:
-        path = lab / "private.log"
-        log = path.read_text(errors="replace") if path.exists() else ""
+        paths = [lab / "private.log", checker / "full_log_0.log"]
+        log = "\n".join(p.read_text(errors="replace") for p in paths if p.exists()).lower()
         print("\nSanitized diagnostics")
         for reason in ("No space left", "Permission denied", "Operation not permitted", "not found",
                        "Temporary failure", "Cannot connect", "Failed to launch", "not authorized",
                        "Unable to connect", "Can't find base image", "Failed to create", "not running",
                        "failed to start", "Error: Failed", "does not exist", "Connection refused",
                        "ModuleNotFoundError", "Traceback", "not ready", "HTTP 4", "timed out",
-                       "No matching distribution", "Read-only file system", "Killed", "All installs failed"):
-            if reason.lower() in log.lower():
+                       "No matching distribution", "Read-only file system", "Killed", "All installs failed",
+                       "Failed to install", "Installation failed", "Failed to download", "ReadTimeoutError",
+                       "systemctl", "LDAP login", "nginx", "HTTP 502", "HTTP 503", "HTTP 403", "HTTP 401",
+                       "does not match", "not become ready", "Existing chat message was lost",
+                       "ResolutionImpossible", "requires a different Python", "Failed building wheel"):
+            if reason.lower() in log:
                 print(f"- {reason}")
         raise SystemExit("Incomplete or failed package checks")
 
