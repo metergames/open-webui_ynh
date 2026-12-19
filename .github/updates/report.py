@@ -66,7 +66,7 @@ def show(value):
     return ", ".join(sorted(value)) if isinstance(value, set) else value
 
 
-def report(old, new, before, after):
+def report(old, new, before, after, resolution="SKIPPED"):
     source = f"{URL}/blob/v{new.version}/"
     env = set(re.findall(r"^([A-Z][A-Z0-9_]+)=", Path("conf/.env").read_text(), re.M))
     unit = Path("conf/systemd.service").read_text()
@@ -83,7 +83,7 @@ def report(old, new, before, after):
         return changes
 
     result = " · ".join(f"{'PASS' if ok else 'FAIL'} Python {v}" for v, ok in support(new.project, after).items())
-    lines = [f"- **{result}** by declaration. Source {old.project['requires-python']} → "
+    lines = [f"- **Python metadata** Source {old.project['requires-python']} → "
              f"{new.project['requires-python']}, PyPI {before['requires_python']} → {after['requires_python']}. "
              "Install uses system python3. Upgrade reuses the venv."]
     deps = review("PyPI", dependencies(before["requires_dist"]), dependencies(after["requires_dist"]))
@@ -150,5 +150,21 @@ def report(old, new, before, after):
             lines.append(f"- **REVIEW** Check directory coverage in scripts/{name}.")
     if old.skipped or new.skipped:
         lines.append(f"- **SKIPPED** Python files that could not be parsed — {brief(old.skipped + new.skipped)}.")
-    lines.append("- **SKIPPED** Dependency resolution, install, upgrade, HTTP, LDAP, backup/restore and removal.")
-    return "\n".join(lines), "\n".join(details)
+    migrations = sum("/migrations/" in path for path in changed)
+    summary = [
+        "| Check | Result |",
+        "| --- | --- |",
+        "| Manifest, PyPI wheel and source digests | PASS |",
+        f"| Declared interpreter support | {result} |",
+        f"| Linux x86-64 dependency resolution | {resolution} |",
+        f"| Service command and port | {'PASS' if service else 'REVIEW'} (static) |",
+        f"| Database changes | REVIEW · {migrations} migration files touched |",
+        f"| Packaged environment | REVIEW · {brief(env & set.union(*reads))} |",
+        "| YunoHost install, upgrade, LDAP, restore and removal | SKIPPED · requires a disposable guest |",
+        "",
+        "Check chat history, login and service readiness before merging.",
+        "",
+        "<details><summary>Configuration, dependencies and migration evidence</summary>",
+        "", *lines, "", "</details>",
+    ]
+    return "\n".join(summary), "\n".join(details)

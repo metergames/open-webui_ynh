@@ -1,10 +1,10 @@
 ## Problem
 
-- *Description of why you made this PR*
+<!-- Describe the issue or upstream change. -->
 
 ## Solution
 
-- *And how do you fix that problem*
+<!-- Describe the proposed change and any migration risks. -->
 
 ## PR Status
 
@@ -13,4 +13,6 @@
 
 ## Automatic tests
 
-Automatic tests can be triggered on https://ci-apps-dev.yunohost.org/ *after creating the PR*, by commenting "!testme", "!gogogadgetoci" or "By the power of systemd, I invoke The Great App CI to test this Pull Request!". (N.B. : for this to work you need to be a member of the Yunohost-Apps organization)
+<!-- Record results and outstanding checks for this revision. -->
+
+[Package checks](https://github.com/metergames/open-webui_ynh/actions/workflows/release-candidates.yml) · [CPU runtime tests](https://github.com/metergames/open-webui_ynh/actions/workflows/runtime.yml) · [Isolated YunoHost tests](https://github.com/metergames/open-webui_ynh/blob/main/.github/integration/README.md)

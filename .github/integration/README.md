@@ -1,5 +1,15 @@
 # Isolated YunoHost tests
 
+## Hosted application checks
+
+Choose **Actions → Candidate runtime (CPU) → Run workflow → main** after reviewing the draft. This manual, read-only workflow compares the fork's main manifest with the one on `updates/open-webui`. It validates the generated YunoHost test plan with the pinned upstream parser. It never executes the candidate checkout or starts a privileged guest.
+
+An ephemeral Debian 12 container installs PyPI wheels with a hash-pinned CPU torch build. The service runs without external network access. The test seeds a local account and chat, stops the service, copies its data, upgrades the same virtual environment, and checks the chat after both migration and migration of the offline copy. It also checks startup against empty data. Only dependency downloads require network access inside the test container.
+
+Check the job summary for exact commits and inspect each step for failures. This covers application behavior. It skips the YunoHost scripts, real backup archives, LDAP, systemd, nginx and removal. Use the full suite below before declaring a package verified.
+
+## Full lifecycle checks
+
 Use a disposable Linux VM with a local Incus or LXD daemon, a clean default project and no production credentials, mounts, users, remote clusters or network access to internal services. Only use trusted commits. The checker runs package scripts as root inside its guests, manages snapshots, changes permissions and removes software. Never point it at a working installation or expose the test domain to the internet.
 
 Follow the [package_check prerequisites](https://github.com/YunoHost/package_check/tree/f7d32cadac3cfced282decede024707fba9e6ec6#setup). Use a supported guest image, a copy-on-write storage pool, and space for multiple guests, pip caches and backup archives. [Issue 21](https://github.com/YunoHost-Apps/open-webui_ynh/issues/21) reports a roughly 15 GB backup diff. A [standard hosted Linux runner](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) lists 14 GB of SSD. An ordinary hosted job is a poor fit. No recurring runner or paid service is configured.

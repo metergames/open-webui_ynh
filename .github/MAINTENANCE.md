@@ -11,6 +11,10 @@ This workflow is for [metergames/open-webui_ynh](https://github.com/metergames/o
 
 ## Review and approval
 
+The fork template keeps the upstream headings and checklist. The bot fills its review table and preserves checked items when the candidate is unchanged. For contributions to YunoHost, use the template from their target branch. Keep this fork's workflows out of upstream branches.
+
+Daily checks resolve the stock Linux x86-64 dependency graph for Python 3.11 and 3.12 using a hash-pinned uv wheel with builds disabled. A resolver failure is reported in the review table and job summary. Reproduce locally by adding `--resolver /path/to/uv` to the online comparison. The [CPU runtime workflow](integration/README.md) runs separately on manual request.
+
 - A read-only Ubuntu job validates the package's TOML structure and version pins, checks Bash syntax, runs offline tests, and paginates published [Open WebUI releases](https://github.com/open-webui/open-webui/releases). It considers only stable `vMAJOR.MINOR.PATCH` tags and compares integer tuples. A missing or yanked PyPI wheel defers that release. No newer release means no write job.
 - The checker verifies the packaged archive against the current manifest, calculates a new SHA-256 from the exact candidate tag archive, and verifies the proposed manifest in memory. A calculated digest detects later drift. It cannot authenticate the original tag or prove that PyPI was built from it. Inspect the release provenance, changelog and wheel metadata.
 - Read the draft and the corresponding Actions summary. The summary includes differences in environment read expressions, literal defaults, nested fallbacks, configuration mappings, direct requirements, source paths and line references. Large details are capped at 150,000 characters. Use `--details` locally for full output. Source is parsed without extraction or execution. Dynamic reads, aliases, defaults computed at runtime and persisted settings can evade static checks. A changed file signals review, not necessarily changed behavior.
