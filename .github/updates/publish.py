@@ -91,6 +91,11 @@ def publish(version, digest, report):
         parent = tip
         existing = subprocess.check_output(["git", "show", f"{tip}:manifest.toml"]).decode()
     changed = needs_commit(original, existing, version, digest)
+    # The same release may need a new tree after a packaging fix on main.
+    # Ignore workflow-only changes. Never trust package files from the draft.
+    if not changed and git("diff", "--name-only", base, tip, "--", ".",
+                           ":(exclude).github", ":(exclude)manifest.toml"):
+        changed = True
     previous = (pr["body"] or "") if pr and not changed else ""
     description = body(current, version, report, previous)
     if changed:
