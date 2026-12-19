@@ -19,6 +19,10 @@ _check_fixture_identity() {
 _RUN_YUNOHOST_CMD() {
     local fixture="$TEST_CONTEXT/open-webui-chat-id"
     case "$1" in
+        "app change-url "*)
+            local old_mail
+            old_mail=$("$lxc" exec "$LXC_NAME" -- grep '^ADMIN_EMAIL=' /var/www/open-webui/.env) || return 1
+            ;;
         "app upgrade "*|"backup create "*)
             log_info "Seeding a chat as the package_check LDAP user"
             # Record a failed fixture separately so the actual package command
@@ -44,6 +48,17 @@ _RUN_YUNOHOST_CMD() {
         return 1
     fi
     case "$1" in
+        "app change-url "*)
+            # package_check provides new_domain in TEST_CHANGE_URL.
+            if [[ $old_mail == *@* ]] &&
+                "$lxc" exec "$LXC_NAME" -- grep -Fxq "$old_mail" /var/www/open-webui/.env &&
+                "$lxc" exec "$LXC_NAME" -- grep -Fxq "CORS_ALLOW_ORIGIN='https://${new_domain:?}'" /var/www/open-webui/.env; then
+                SET_RESULT success domain_config
+            else
+                SET_RESULT failure domain_config
+                return 1
+            fi
+            ;;
         "app upgrade "*|"backup restore "*)
             if [[ -s "$fixture" ]]; then
                 log_info "Checking readiness, LDAP login and existing chat"

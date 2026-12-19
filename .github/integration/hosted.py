@@ -15,7 +15,7 @@ LINTER = "8d711afdad74f9af0b6a8ae55192475dcf596557"
 CHECKER = "https://github.com/YunoHost/package_check.git"
 TESTS = ["PACKAGE_LINTER", "INSTALL", "BACKUP_RESTORE", "UPGRADE", "UPGRADE", "CHANGE_URL"]
 PROBES = {102: ["removal"], 103: ["removal", "chat_verified_0", "chat_verified_1"],
-          104: ["chat_verified_0"], 105: ["chat_verified_0"]}
+          104: ["chat_verified_0"], 105: ["chat_verified_0"], 106: ["domain_config"]}
 
 
 def git(*args):
@@ -69,6 +69,11 @@ def plan(lab):
         raise ValueError("Unexpected candidate manifest")
     if git("diff", "--name-only", baseline, candidate, "--", ".", ":(exclude).github") != "manifest.toml":
         raise ValueError("Package changes beyond the manifest require review")
+    # One-off trial of the two reviewed fixes on top of this precise candidate.
+    trial = "5a3d378a9c04a919b2bc22b7e662b14bd438444f"
+    if git("rev-parse", trial + "~~") != candidate:
+        raise ValueError("Unexpected trial base")
+    candidate = trial
     git("branch", "--no-track", "tested-stable", baseline)
     git("branch", "--no-track", "tested-candidate", candidate)
     prepare(lab, candidate, baseline, CHECKER)
@@ -133,7 +138,7 @@ def results(lab):
         data = json.loads(file.read_text()) if file.exists() else {}
         ok = data.get("main_result") == "success"
         missing = [key for key in PROBES.get(i, []) if data.get(key) != "success"]
-        failed = [key for key in ("chat_seed", "chat_verify", "change_url_command", "upgrade_command",
+        failed = [key for key in ("chat_seed", "chat_verify", "change_url_command", "domain_config", "upgrade_command",
                                   "backup_command", "restore_command_0", "restore_command_1", "removal", "too_many_warnings",
                                   "install_dir_permissions", "file_manually_modified", "witness",
                                   "alias_traversal") if data.get(key) == "failure"]
