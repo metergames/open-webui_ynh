@@ -1,0 +1,148 @@
+"""Run the pinned YunoHost checker without exposing its logs, credentials or backups."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+from prepare import prepare, clone
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "updates"))
+from manifest import update, validate
+
+LINTER = "8d711afdad74f9af0b6a8ae55192475dcf596557"
+CHECKER = "https://github.com/YunoHost/package_check.git"
+TESTS = ["PACKAGE_LINTER", "INSTALL", "BACKUP_RESTORE", "UPGRADE", "UPGRADE", "CHANGE_URL"]
+
+
+def git(*args):
+    return subprocess.check_output(["git", *args]).decode().strip()
+
+
+def harden(checker):
+    """Adapt only the temporary checker. Abort if a pinned interface changes."""
+    def replace(name, before, after, count=1):
+        path = checker / name
+        code = path.read_text()
+        if code.count(before) != count:
+            raise ValueError(f"Unexpected interface in {name}")
+        path.write_text(code.replace(before, after), newline="\n")
+
+    # Disable the external failure log upload, image lookup and linter self-update.
+    replace("lib/tests_coordination.sh",
+            'RUN_INSIDE_LXC yunohost tools shell -c "from yunohost.log import log_list, log_share; '
+            'log_share(log_list().get(\'operation\')[-1].get(\'path\'))"', ":")
+    replace("package_check.sh", "\nfetch_or_upgrade_package_linter\n", "\n")
+    replace("lib/common.sh", "\n    set_incus_remote\n", "\n")
+    replace("lib/lxc.sh", "security.privileged=true", "security.privileged=false", 2)
+    replace("lib/lxc.sh", "security.nesting=true", "security.nesting=false", 2)
+    # ICMP is often blocked on cloud VMs. Test the actual service over HTTPS.
+    replace("package_check.sh", "\nassert_we_are_connected_to_the_internets\n",
+            '\ncurl -fsS --max-time 30 https://repo.yunohost.org/incus/streams/v1/index.json '
+            '> /dev/null || exit 1\n')
+    # Disable optional image rendering. The machine-readable results remain unchanged.
+    replace("lib/analyze_test_results.py", "\nimport imgkit\n", "\n")
+    replace("lib/analyze_test_results.py", 'if os.path.exists("/usr/bin/wkhtmltoimage"):', "if False:")
+    # Preserve per-test results before package_check cleans up the scratch directory.
+    replace("lib/tests_coordination.sh", "    LXC_STOP \"$LXC_NAME\"",
+            '    cp "$current_test_results" "./result-$current_test_id.json" || exit 1\n'
+            '    LXC_STOP "$LXC_NAME"')
+    for script in checker.glob("lib/*.sh"):
+        subprocess.run(["bash", "-n", script], check=True)
+
+
+def plan(lab):
+    baseline = git("rev-parse", "origin/main")
+    candidate = git("rev-parse", "origin/updates/open-webui")
+    if candidate != os.environ["CANDIDATE"]:
+        raise ValueError("Candidate moved. Review the new commit before running.")
+    # Never run arbitrary scripts from a PR branch. The only permitted package
+    # difference is the deterministic three-field manifest change.
+    previous = git("show", baseline + ":manifest.toml")
+    proposed = git("show", candidate + ":manifest.toml")
+    if update(previous, *validate(proposed)) != proposed:
+        raise ValueError("Unexpected candidate manifest")
+    if git("diff", "--name-only", baseline, candidate, "--", ".", ":(exclude).github") != "manifest.toml":
+        raise ValueError("Package changes beyond the manifest require review")
+    git("branch", "--no-track", "tested-stable", baseline)
+    git("branch", "--no-track", "tested-candidate", candidate)
+    prepare(lab, candidate, baseline, CHECKER)
+    checker = lab / "checker"
+    clone("https://github.com/YunoHost/package_linter.git", checker / "package_linter", LINTER)
+    harden(checker)
+    (lab / "verified").write_text(f"{baseline} {candidate}")
+    print(f"Baseline {baseline}, candidate {candidate}")
+
+
+def run(lab):
+    if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or not (lab / "verified").is_file():
+        raise SystemExit("Disposable GitHub runner required")
+    env = dict(PATH="/usr/sbin:/usr/bin:/sbin:/bin", HOME=os.environ["HOME"],
+               USER=os.environ["USER"], LANG="C.UTF-8", DIST="bookworm",
+               YNH_BRANCH="stable", YNHDEV_BACKEND="incus")
+    with (lab / "private.log").open("w") as log:
+        proc = subprocess.Popen(["./package_check.sh", str(lab / "package")],
+                                cwd=lab / "checker", stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, env=env, text=True, errors="replace")
+        for line in proc.stdout:
+            log.write(line)
+            # Only emit known stage names. Never relay arbitrary app output into Actions.
+            stage = re.search(r"\[Test ([1-6])/6\]", line)
+            if stage:
+                index = int(stage[1])
+                print(f"Starting {index}/6 {TESTS[index-1]}", flush=True)
+            for marker in ("Launching new LXC", "Creating initial snapshot", "Reinstalling after removal",
+                           "Backup of the application", "Restore after removing", "Restore on a fresh",
+                           "Seeding a chat", "Checking readiness", "Tests summary"):
+                if marker in line:
+                    print(marker, flush=True)
+        if proc.wait():
+            raise SystemExit("Checker stopped early. See sanitized diagnostics.")
+
+
+def results(lab):
+    checker = lab / "checker"
+    if not (lab / "verified").exists():
+        raise SystemExit("Preparation failed. No lifecycle results.")
+    baseline, candidate = (lab / "verified").read_text().split()
+    print(f"Baseline `{baseline}` · candidate `{candidate}`\n")
+    expected = list(zip(TESTS, ["", "root", "", "", baseline, ""]))
+    passed = False
+    summary = checker / "results_0.json"
+    if summary.is_file():
+        try:
+            result = json.loads(summary.read_text())
+            tests = result["tests"]
+            if (result["commit"] == candidate and
+                    [(t["test_type"].removeprefix("TEST_"), t["test_arg"]) for t in tests] == expected):
+                passed = all(t["main_result"] == "success" for t in tests)
+        except (ValueError, KeyError):
+            print("Checker did not produce a complete summary.")
+    print("| Test | Status | Seconds |\n| --- | --- | --- |")
+    for i, name in enumerate(TESTS, 101):
+        file = checker / f"result-{i}.json"
+        data = json.loads(file.read_text()) if file.exists() else {}
+        ok = data.get("main_result") == "success" and "failure" not in data.values()
+        passed &= ok
+        state = "PASS" if ok else "FAIL" if data else "NOT RUN"
+        if i == 105:
+            name += " FROM STABLE"
+        print(f"| {name} | {state} | {int(data.get('test_duration', 0))} |")
+    if not passed:
+        path = lab / "private.log"
+        log = path.read_text(errors="replace") if path.exists() else ""
+        print("\nSanitized diagnostics")
+        for reason in ("No space left", "Permission denied", "Operation not permitted", "not found",
+                       "Temporary failure", "Cannot connect", "Failed to launch", "not authorized",
+                       "Unable to connect", "Can't find base image", "Failed to create", "not running",
+                       "failed to start", "Error: Failed", "does not exist", "Connection refused",
+                       "ModuleNotFoundError", "Traceback", "not ready", "HTTP 4", "timed out",
+                       "No matching distribution", "Read-only file system", "Killed", "All installs failed"):
+            if reason.lower() in log.lower():
+                print(f"- {reason}")
+        raise SystemExit("Incomplete or failed package checks")
+
+
+if __name__ == "__main__":
+    {"prepare": plan, "run": run, "results": results}[sys.argv[1]](Path(os.environ["LAB"]))
