@@ -39,6 +39,8 @@ def harden(checker):
     replace("lib/common.sh", "\n    set_incus_remote\n", "\n")
     replace("lib/lxc.sh", "security.privileged=true", "security.privileged=false", 2)
     replace("lib/lxc.sh", "security.nesting=true", "security.nesting=false", 2)
+    replace("lib/lxc.sh", "\n    _STUFF_TO_RUN_BEFORE_INITIAL_SNAPSHOT\n",
+            "\n    _check_fixture_identity || exit 1\n    _STUFF_TO_RUN_BEFORE_INITIAL_SNAPSHOT\n")
     # ICMP is often blocked on cloud VMs. Test the actual service over HTTPS.
     replace("package_check.sh", "\nassert_we_are_connected_to_the_internets\n",
             '\ncurl -fsS --max-time 30 https://repo.yunohost.org/incus/streams/v1/index.json '
@@ -96,7 +98,8 @@ def run(lab):
                 print(f"Starting {index}/6 {TESTS[index-1]}", flush=True)
             for marker in ("Launching new LXC", "Creating initial snapshot", "Reinstalling after removal",
                            "Backup of the application", "Restore after removing", "Restore on a fresh",
-                           "Seeding a chat", "Checking readiness", "Tests summary"):
+                           "Seeding a chat", "Checking readiness", "Tests summary",
+                           "Directory rejected fixture bind", "Directory accepted fixture bind"):
                 if marker in line:
                     print(marker, flush=True)
         if proc.wait():
@@ -131,7 +134,7 @@ def results(lab):
         ok = data.get("main_result") == "success"
         missing = [key for key in PROBES.get(i, []) if data.get(key) != "success"]
         failed = [key for key in ("chat_seed", "chat_verify", "change_url_command", "upgrade_command",
-                                  "backup_command", "restore_command", "removal", "too_many_warnings",
+                                  "backup_command", "restore_command_0", "restore_command_1", "removal", "too_many_warnings",
                                   "install_dir_permissions", "file_manually_modified", "witness",
                                   "alias_traversal") if data.get(key) == "failure"]
         passed &= ok and not missing and "failure" not in data.values()
@@ -163,6 +166,15 @@ def results(lab):
                        "LDAP authentication is not enabled", "Authentication failed.",
                        "User does not have a valid email", "Failed to configure TLS", "Missing LDAP fixture password",
                        "LDAP query failed", "LDAP filter matched", "LDAP filter empty", "unbound variable",
+                       "Missing service log directory after restore failure", "LDAP authentication failed.",
+                       "Directory accepted fixture bind", "Directory rejected fixture bind",
+                       "LDAP exception invalid attribute", "LDAP exception invalid server address",
+                       "LDAP exception invalid filter", "LDAP exception connection refused", "LDAP exception socket",
+                       "LDAP exception constraint", "LDAP exception has no attribute", "LDAP exception not found",
+                       "LDAP exception unsupported hash", "LDAP exception not supported",
+                       "Failed at step STDOUT", "Failed to set up standard output", "209/STDOUT",
+                       "Starting open-webui", "Unable to start", "No such file or directory",
+                       "missing value", "undefined variable", "unreplaced", "unresolved placeholder",
                        "__MAIL__", "Failed to change", "not replaced", "was not provided", "not defined",
                        "timeout reached", "Failed to read", "Failed to start the service",
                        "returned HTTP", "NameError", "KeyError", "ValueError", "Bad Gateway", "failed to match",
@@ -172,6 +184,8 @@ def results(lab):
                 print(f"- {reason}")
         for route, code in sorted(set(re.findall(r"(/api/v1/auths/ldap|/api/v1/chats/new|/ready) returned http (\d{3})", log))):
             print(f"- {route} HTTP {code}")
+        for code in sorted(set(re.findall(r"execmainstatus=(\d{1,3})\b", log))):
+            print(f"- Service exit status after restore failure {code}")
         raise SystemExit("Incomplete or failed package checks")
 
 

@@ -6,6 +6,16 @@ _open_webui_probe() {
         python3 /open-webui-probe.py "$mode" "$TEST_USER" "$id"
 }
 
+_check_fixture_identity() {
+    # Published images may predate the checker's current test password.
+    # Only reset the synthetic user in the new, uninstalled appci guest.
+    if ! _open_webui_probe identity ""; then
+        "$lxc" exec "$LXC_NAME" -- yunohost user update "$TEST_USER" --change-password "$YUNO_PWD" ||
+            return 1
+        _open_webui_probe identity "" || return 1
+    fi
+}
+
 _RUN_YUNOHOST_CMD() {
     local fixture="$TEST_CONTEXT/open-webui-chat-id"
     case "$1" in
@@ -24,7 +34,12 @@ _RUN_YUNOHOST_CMD() {
             "app change-url "*) SET_RESULT failure change_url_command ;;
             "app upgrade "*) SET_RESULT failure upgrade_command ;;
             "backup create "*) SET_RESULT failure backup_command ;;
-            "backup restore "*) SET_RESULT failure restore_command ;;
+            "backup restore "*)
+                SET_RESULT failure "restore_command_${j:?}"
+                "$lxc" exec "$LXC_NAME" -- systemctl show open-webui.service -p ExecMainStatus
+                "$lxc" exec "$LXC_NAME" -- test -d /var/log/open-webui ||
+                    echo "Missing service log directory after restore failure"
+                ;;
         esac
         return 1
     fi
