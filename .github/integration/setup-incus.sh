@@ -9,7 +9,7 @@ echo "Available space: $free GiB"
 (( free >= 75 )) || { echo "Insufficient space for the stock package and its backups"; exit 1; }
 
 sudo apt-get -qq update
-sudo apt-get install -y --no-install-recommends incus incus-client btrfs-progs lynx jq \
+sudo apt-get install -y --no-install-recommends incus incus-client dnsmasq-base btrfs-progs lynx jq \
     python3-bs4 python3-lxml python3-pycurl python3-toml python3-jsonschema \
     python3-pyparsing python3-packaging python3-six python3-pip
 sudo modprobe btrfs
@@ -70,3 +70,7 @@ curl -fsSL --proto '=https' --retry 2 --max-time 300 \
     "https://repo.yunohost.org/incus/images/$image.incus_combined.tar.gz" -o "$LAB/guest.tar.gz"
 echo "$image  $LAB/guest.tar.gz" | sha256sum --check
 sudo incus image import "$LAB/guest.tar.gz" --alias yunohost-bookworm-stable-appci
+sudo incus launch yunohost-bookworm-stable-appci probe -c security.privileged=false -c security.nesting=false
+sudo incus exec probe -- test -e /etc/yunohost
+sudo incus exec probe -- curl -fsS --retry 5 --retry-all-errors --max-time 15 https://pypi.org/simple/ -I -o /dev/null
+sudo incus delete --force probe
