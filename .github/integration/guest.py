@@ -43,6 +43,10 @@ def probe(mode, user, password, chat_id):
     token = session["token"]
     if not token:
         raise RuntimeError("Expected bearer session for the disposable LDAP user")
+    print(check_chat(port, token, mode, chat_id))
+
+
+def check_chat(port, token, mode, chat_id):
     message = "YunoHost migration fixture"
     if mode == "seed":
         key = str(uuid.uuid4())
@@ -55,7 +59,7 @@ def probe(mode, user, password, chat_id):
     messages = result["chat"]["history"]["messages"]
     if not any(item["content"] == message for item in messages.values()):
         raise RuntimeError("Existing chat message was lost")
-    print(chat_id)
+    return chat_id
 
 
 if __name__ == "__main__":

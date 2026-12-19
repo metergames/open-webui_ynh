@@ -1,0 +1,74 @@
+name: Candidate runtime (CPU)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: candidate-runtime
+  cancel-in-progress: false
+
+jobs:
+  runtime:
+    if: github.repository == 'metergames/open-webui_ynh' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify candidate and disk space
+        run: |
+          git branch --no-track runtime-target origin/updates/open-webui
+          python3 - <<'PY'
+          import os, shutil, subprocess, sys
+          sys.path.insert(0, ".github/updates")
+          from manifest import MANIFEST, update, validate
+          base = MANIFEST.read_text()
+          candidate = subprocess.check_output(["git", "show", "runtime-target:manifest.toml"]).decode()
+          old, _ = validate(base)
+          new, digest = validate(candidate)
+          if update(base, new, digest) != candidate:
+              raise SystemExit("Unexpected candidate manifest changes")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              print(f"BASE_VERSION={old}\nNEW_VERSION={new}", file=env)
+          free = shutil.disk_usage(os.environ["RUNNER_TEMP"]).free / 2**30
+          print(f"Testing {old} to {new} with {free:.1f} GiB free")
+          if free < 10:
+              raise SystemExit("Insufficient scratch space")
+          PY
+      - name: Check YunoHost test selection without starting guests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/parser"
+          echo 'toml==0.10.2 --hash=sha256:806143ae5bfb6a3c6e736a764057db0e6a0e05e338b5630894a5f779cabb4f9b' > "$RUNNER_TEMP/parser.txt"
+          "$RUNNER_TEMP/parser/bin/pip" install --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/parser.txt"
+          lab="$RUNNER_TEMP/ynh"
+          python3 .github/integration/prepare.py "$lab" "$(git rev-parse runtime-target)" "$GITHUB_SHA"
+          bash -n "$lab/checker/lib/tests.sh"
+          "$RUNNER_TEMP/parser/bin/python" "$lab/checker/lib/parse_tests_toml.py" "$lab/package" |
+            jq -e --arg base "$GITHUB_SHA" '.default | keys | debug | (["install.root", "backup_restore", "upgrade", ("upgrade." + $base), "change_url"] - .) == []'
+      - name: Build disposable Debian 12 test image
+        run: docker build -t owui-test .github/integration
+      - name: Install baseline and create a chat
+        run: |
+          bash .github/integration/run-container.sh install "$BASE_VERSION"
+          bash .github/integration/run-container.sh seed
+      - name: Upgrade the venv and check the existing chat
+        run: |
+          bash .github/integration/run-container.sh install "$NEW_VERSION"
+          bash .github/integration/run-container.sh upgrade
+      - name: Migrate a restored offline copy of the baseline data
+        run: bash .github/integration/run-container.sh restore
+      - name: Start the candidate with an empty data directory
+        run: bash .github/integration/run-container.sh fresh
+      - name: Record the scope of this run
+        if: always()
+        run: |
+          {
+            printf 'Baseline `%s` · candidate `%s`\n' "$GITHUB_SHA" "$(git rev-parse runtime-target)"
+            echo "Review each step for results. This job uses CPU-only PyTorch, an isolated SQLite database and local authentication."
+            echo "Skipped YunoHost lifecycle, systemd, nginx, LDAP, actual YunoHost archives and removal."
+          } >> "$GITHUB_STEP_SUMMARY"

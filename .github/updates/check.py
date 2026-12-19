@@ -14,6 +14,7 @@ from pathlib import Path
 
 from manifest import MANIFEST, UPSTREAM, VERSION, archive, number, static_checks, update, validate
 from report import markers, report
+from resolution import resolve
 from source import inspect
 
 
@@ -62,7 +63,7 @@ def checksum(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def compare(folder, candidate, offline=False):
+def compare(folder, candidate, offline=False, resolver=None):
     text = MANIFEST.read_text()
     current, expected = validate(text)
     if not candidate or number(candidate) <= number(current):
@@ -86,7 +87,9 @@ def compare(folder, candidate, offline=False):
     if validate(updated)[1] != checksum(paths[1]):
         raise ValueError("Candidate manifest checksum mismatch")
     old, new = (inspect(path, v, markers()) for path, v in zip(paths, (current, candidate)))
-    short, details = report(old, new, before, after)
+    status, diagnostics = resolve(candidate, resolver) if resolver else ("SKIPPED", "")
+    short, details = report(old, new, before, after, status)
+    details = diagnostics + "\n" + details
     return {"version": candidate, "digest": digest, "report": short}, details
 
 
@@ -95,11 +98,12 @@ def main():
     parser.add_argument("--offline", type=Path, help="Directory with both VERSION.json and VERSION.tar.gz pairs")
     parser.add_argument("--version", help="Explicit version for local review")
     parser.add_argument("--details", type=Path)
+    parser.add_argument("--resolver", help="Path to uv for a metadata-only Linux dependency check")
     parser.add_argument("--verify", action="store_true", help="Verify the manifest archive only")
     args = parser.parse_args()
     static_checks()
-    if args.offline and not args.version:
-        parser.error("--offline requires --version")
+    if args.offline and (not args.version or args.resolver):
+        parser.error("--offline requires --version and cannot use --resolver")
     with tempfile.TemporaryDirectory() as tmp:
         if args.verify:
             version, digest = validate(MANIFEST.read_text())
@@ -109,7 +113,7 @@ def main():
                 raise ValueError("Source checksum mismatch")
             print(f"Verified {version} archive")
             return
-        result = compare(args.offline or Path(tmp), args.version or latest(), bool(args.offline))
+        result = compare(args.offline or Path(tmp), args.version or latest(), bool(args.offline), args.resolver)
     if not result:
         return
     payload, details = result

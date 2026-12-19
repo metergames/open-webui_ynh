@@ -24,21 +24,25 @@ def git(*args):
     return subprocess.check_output(["git", *args]).decode().rstrip("\n")
 
 
-def body(current, version, summary):
+def body(current, version, summary, previous=""):
     template = Path(".github/PULL_REQUEST_TEMPLATE.md").read_text()
-    problem = (f"Community fork review of [{current} → {version}]({URL}/compare/v{current}...v{version}). "
-               f"[Release notes]({URL}/releases/tag/v{version}).")
-    solution = ("Update only the manifest version, source URL and digest. Manual review required.\n\n"
-                "- **PASS** Package TOML, Bash syntax, PyPI wheel listing, baseline SHA-256 and "
-                "candidate digest consistency. The new digest is calculated locally.\n" + summary +
-                f"\n\nSee [workflow summaries](https://github.com/{FORK}/actions/workflows/release-candidates.yml) "
-                "for detailed differences. "
-                "Use isolated tests for this fork. The upstream CI instructions below do not apply here.")
-    for placeholder, content in (("- *Description of why you made this PR*", problem),
-                                 ("- *And how do you fix that problem*", solution)):
+    problem = (f"The fork packages {current}. Open WebUI released "
+               f"[v{version}]({URL}/releases/tag/v{version}). "
+               f"[Compare the two releases]({URL}/compare/v{current}...v{version}).")
+    solution = (f"Set the manifest to `{version}~ynh1` and update the archive URL and SHA-256. "
+                "The existing install and upgrade scripts pick up the new pip version.")
+    for placeholder, content in (("<!-- Describe the issue or upstream change. -->", problem),
+                                 ("<!-- Describe the proposed change and any migration risks. -->", solution),
+                                 ("<!-- Record results and outstanding checks for this revision. -->", summary)):
         if template.count(placeholder) != 1:
             raise ValueError("PR template changed")
         template = template.replace(placeholder, content)
+    # Keep review decisions only when the candidate itself has not changed.
+    for line in template.splitlines():
+        if line.startswith("- [ ] "):
+            checked = line.replace("[ ]", "[x]", 1)
+            if checked in previous.splitlines():
+                template = template.replace(line, checked, 1)
     return template
 
 
@@ -60,7 +64,6 @@ def publish(version, digest, report):
     current, _ = validate(original)
     updated = update(original, version, digest)
     title = f"Bump Open WebUI to v{version}"
-    description = body(current, version, report)
     base = git("rev-parse", "HEAD")
     if api(f"git/ref/heads/{BASE}")["object"]["sha"] != base:
         raise ValueError("Stale run. Recheck the latest main.")
@@ -87,7 +90,10 @@ def publish(version, digest, report):
             raise ValueError("Unmanaged candidate branch")
         parent = tip
         existing = subprocess.check_output(["git", "show", f"{tip}:manifest.toml"]).decode()
-    if needs_commit(original, existing, version, digest):
+    changed = needs_commit(original, existing, version, digest)
+    previous = (pr["body"] or "") if pr and not changed else ""
+    description = body(current, version, report, previous)
+    if changed:
         parents = ["-p", parent]
         if parent != base and git("merge-base", parent, base) != base:
             parents.extend(["-p", base])
