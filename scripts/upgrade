@@ -29,7 +29,8 @@ ynh_setup_source --dest_dir="$install_dir" --keep="venv"
 
 pushd "$install_dir"
  venv/bin/pip install --upgrade pip setuptools wheel
- venv/bin/pip install open-webui=="$upstream_version"
+ torch_requirement=$(open_webui_torch_requirement)
+ venv/bin/pip install open-webui=="$upstream_version" ${torch_requirement:+"$torch_requirement"}
 popd
 
 chown -R "$app:www-data" "$install_dir"

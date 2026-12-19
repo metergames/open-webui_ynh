@@ -26,7 +26,8 @@ chown -R "$app:www-data" "$install_dir"
 pushd "$install_dir"
  python3 -m venv venv
  venv/bin/pip install --upgrade pip setuptools wheel
- venv/bin/pip install open-webui=="$upstream_version"
+ torch_requirement=$(open_webui_torch_requirement)
+ venv/bin/pip install open-webui=="$upstream_version" ${torch_requirement:+"$torch_requirement"}
 popd
 
 chown -R "$app:www-data" "$install_dir"
