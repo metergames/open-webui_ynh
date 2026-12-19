@@ -42,7 +42,7 @@ Omit `--version` to discover the latest release with `gh`. For offline compariso
 
 ## Recovery
 
-Network, checksum, layout, template and malformed metadata errors stop the run. Inspect the first failed step. Investigate changing archive digests before trusting them. Retry transient failures from the latest `main`. If PR creation fails after the branch push, correct policy first and rerun. Identical candidates reuse the commit. A newer release advances the same draft. A manually closed draft with the original title is respected for that version.
+Network, checksum, layout, template and malformed metadata errors stop the run. Inspect the first failed step. Investigate changing archive digests before trusting them. Retry transient failures from the latest `main`. If PR creation fails after the branch push, correct policy first and rerun. Identical candidates reuse the commit. A newer release or a package fix outside `.github` on `main` advances the same draft. Run the lifecycle checks again on the new head. A manually closed draft with the original title is respected for that version.
 
 The publisher refuses stale runs, unexpected edits, downgrades and non-draft PRs. If the branch diverges, inspect and preserve manual changes before cleaning it up. Keep review notes in comments because the workflow refreshes the generated draft body. No automation depends on YunoHost's catalog or a self-hosted runner.
 
